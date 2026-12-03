@@ -21,6 +21,7 @@ import (
 	"github.com/rudyorre/autofit/internal/importer"
 	"github.com/rudyorre/autofit/internal/store"
 	"github.com/rudyorre/autofit/internal/store/sqlite"
+	"github.com/rudyorre/autofit/internal/version"
 )
 
 func main() {
@@ -58,6 +59,8 @@ func main() {
 		if err := runBackup(cfg, os.Args[2:]); err != nil {
 			log.Fatalf("autofit backup: %v", err)
 		}
+	case "version", "--version", "-v":
+		fmt.Printf("autofit %s\n", version.Version)
 	default:
 		printUsage()
 		os.Exit(1)
@@ -133,7 +136,7 @@ func runServe(cfg config.Config, args []string) error {
 		}
 	}()
 
-	log.Printf("Autofit listening on %s (ui=%s, db=%s)", cfg.Addr, primaryMode, cfg.DBPath)
+	log.Printf("Autofit %s listening on %s (ui=%s, db=%s)", version.Version, cfg.Addr, primaryMode, cfg.DBPath)
 	go func() {
 		if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
@@ -270,13 +273,14 @@ func runBackup(cfg config.Config, args []string) error {
 }
 
 func printUsage() {
-	fmt.Fprintf(os.Stderr, `Autofit v0 — Open-Source Health, Garmin .FIT & Longitudinal Strength OS
+	fmt.Fprintf(os.Stderr, `Autofit %s — An opinionated, self-hosted personal fitness function
 
 Usage:
-  autofit serve [-addr :8080] [-db ./data/local/autofit.db]
+  autofit serve [-addr :8080] [-mobile-addr :8082] [-ui-mode auto|desktop|mobile] [-db ./data/local/autofit.db]
   autofit import-xlsx [-db ./data/local/autofit.db] <file.xlsx | google-sheet-url>
   autofit seed-demo [-db ./data/local/autofit.db]
   autofit backup [-db ./data/local/autofit.db] [snapshot-path.db]
   autofit export-csv [-db ./data/local/autofit.db] [output-dir]
-`)
+  autofit version
+`, version.Version)
 }
