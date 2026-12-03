@@ -122,10 +122,10 @@
     },
     {
       "slug": "tricep-overhead",
-      "name": "Tricep Overhead Extension",
+      "name": "Tricep Overhead (Dumbbell)",
       "primary_muscle": "triceps",
       "secondary_muscles": [],
-      "default_equipment": "cable",
+      "default_equipment": "dumbbell_single",
       "default_tare_lb": 0,
       "load_mode": "stack_total",
       "default_sets": 4,

@@ -52,19 +52,19 @@ export function renderSleepViewHTML(data: BootstrapPayload): string {
 
         <div class="m3-seam-bot" style="padding: 14px 16px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px;">
           <div style="background: var(--m3-surface-dim); border-radius: 16px; padding: 10px;">
-            <div style="font-size: 11px; color: var(--m3-blue); font-weight: 800;">● Deep</div>
+            <div style="font-size: 11px; color: var(--m3-blue); font-weight: 800; display: inline-flex; align-items: center; gap: 5px;"><span style="width: 7px; height: 7px; border-radius: 999px; background: currentColor;"></span>Deep</div>
             <div class="tabular" style="font-size: 15px; font-weight: 800; margin-top: 2px;">${fmtMin(sl.deep_min || 96)}</div>
           </div>
           <div style="background: var(--m3-surface-dim); border-radius: 16px; padding: 10px;">
-            <div style="font-size: 11px; color: var(--m3-teal); font-weight: 800;">● REM</div>
+            <div style="font-size: 11px; color: var(--m3-teal); font-weight: 800; display: inline-flex; align-items: center; gap: 5px;"><span style="width: 7px; height: 7px; border-radius: 999px; background: currentColor;"></span>REM</div>
             <div class="tabular" style="font-size: 15px; font-weight: 800; margin-top: 2px;">${fmtMin(sl.rem_min || 106)}</div>
           </div>
           <div style="background: var(--m3-surface-dim); border-radius: 16px; padding: 10px;">
-            <div style="font-size: 11px; color: var(--m3-amber); font-weight: 800;">● Light</div>
+            <div style="font-size: 11px; color: var(--m3-amber); font-weight: 800; display: inline-flex; align-items: center; gap: 5px;"><span style="width: 7px; height: 7px; border-radius: 999px; background: currentColor;"></span>Light</div>
             <div class="tabular" style="font-size: 15px; font-weight: 800; margin-top: 2px;">${fmtMin(sl.light_min || 245)}</div>
           </div>
           <div style="background: var(--m3-surface-dim); border-radius: 16px; padding: 10px;">
-            <div style="font-size: 11px; color: var(--m3-coral); font-weight: 800;">● Awake</div>
+            <div style="font-size: 11px; color: var(--m3-coral); font-weight: 800; display: inline-flex; align-items: center; gap: 5px;"><span style="width: 7px; height: 7px; border-radius: 999px; background: currentColor;"></span>Awake</div>
             <div class="tabular" style="font-size: 15px; font-weight: 800; margin-top: 2px;">${sl.awake_min || 26}m</div>
           </div>
         </div>

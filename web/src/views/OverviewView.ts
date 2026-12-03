@@ -1,5 +1,6 @@
 import type { BootstrapPayload, PillarCardDTO } from '../api/types';
 import { renderScoreHorseshoeSVG } from '../components/GappedRing';
+import { icon } from '../components/Icons';
 import { renderTodayViewHTML } from './TodayView';
 
 export function renderOverviewViewHTML(
@@ -16,7 +17,16 @@ export function renderOverviewViewHTML(
   const focusPillars = enabledPillars.filter((p) => p.role === 'focus');
   const maintPillars = enabledPillars.filter((p) => p.role !== 'focus');
   const hiddenCount = ov.pillars.length - enabledPillars.length;
-  const showIntraday = !!ov.preferences?.feature_flags?.tool_wearable_intraday;
+  const flags = ov.preferences?.feature_flags;
+  const showIntraday = !!flags?.tool_wearable_intraday;
+  const hasCheckinPillars = !!(
+    flags?.pillar_cardio ||
+    flags?.pillar_sleep ||
+    flags?.pillar_weight ||
+    flags?.pillar_body_fat ||
+    flags?.pillar_flexibility ||
+    flags?.pillar_screen_time
+  );
 
   const focusNames = focusPillars.map((p) => p.label).join(' + ') || 'Pick 1–2 Focus Pillars';
 
@@ -47,14 +57,24 @@ export function renderOverviewViewHTML(
           </div>
 
           <div style="display: flex; align-items: center; gap: 7px; flex-wrap: wrap;">
-            <button type="button" id="btn-hero-checkin" class="m3-btn-fill" style="padding: 8px 15px;">
-              + Check-In
-            </button>
-            <button type="button" id="btn-hero-lift" data-switch-tab="lift" class="m3-pill" style="background: var(--m3-hero-pill); color: var(--m3-on-teal);">
+            ${
+              hasCheckinPillars
+                ? `<button type="button" id="btn-hero-checkin" class="m3-btn-fill" style="padding: 8px 15px;">
+                     + Check-In
+                   </button>`
+                : ''
+            }
+            <button
+              type="button"
+              id="btn-hero-lift"
+              data-switch-tab="lift"
+              class="${hasCheckinPillars ? 'm3-pill' : 'm3-btn-fill'}"
+              style="${hasCheckinPillars ? 'background: var(--m3-hero-pill); color: var(--m3-on-teal);' : 'padding: 8px 15px;'}"
+            >
               + Log Lift
             </button>
             <button type="button" id="btn-hero-customize" class="m3-pill" style="background: var(--m3-hero-pill); color: var(--m3-on-teal);">
-              ⚙ Phase &amp; Flags
+              ${icon('settings', 14)} Settings
             </button>
           </div>
         </div>
@@ -73,7 +93,7 @@ export function renderOverviewViewHTML(
                 Computed live from raw logs • tap "Under the Hood" for exact math
               </span>
             </div>
-            <div class="pillar-grid-focus">
+            <div class="pillar-grid-focus" style="${focusPillars.length === 1 ? 'grid-template-columns: minmax(0, 1fr);' : ''}">
               ${focusPillars.map((p) => renderPillarCardHTML(p, !!expandedPillars[p.key], true)).join('')}
             </div>
           </section>
@@ -110,7 +130,7 @@ export function renderOverviewViewHTML(
         </div>
         <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
           <button type="button" id="btn-footer-customize" class="m3-btn-tonal" style="padding: 5px 11px;">
-            ⚙ Manage Pillars &amp; Formulas
+            ${icon('settings', 14)} Manage Pillars
           </button>
         </div>
       </div>
@@ -196,7 +216,7 @@ function renderPillarCardHTML(p: PillarCardDTO, expanded: boolean, isFocus: bool
         </div>
       </div>
 
-      <!-- Seamless Actions: Under the Hood + 4y Chart -->
+      <!-- Seamless Actions: Under the Hood + History Chart -->
       <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 2px;">
         <button
           type="button"
@@ -204,7 +224,7 @@ function renderPillarCardHTML(p: PillarCardDTO, expanded: boolean, isFocus: bool
           data-toggle-hood="${esc(p.key)}"
           style="padding: 5px 11px; font-size: 11.5px;"
         >
-          ${expanded ? 'Hide Raw Math ▴' : 'Under the Hood ▾'}
+          ${expanded ? `Hide Breakdown ${icon('chevron_up', 14)}` : `Details ${icon('chevron_down', 14)}`}
         </button>
 
         <button
@@ -213,7 +233,7 @@ function renderPillarCardHTML(p: PillarCardDTO, expanded: boolean, isFocus: bool
           data-open-metric="${esc(p.metric_key)}"
           style="padding: 5px 11px; font-size: 11.5px;"
         >
-          4y Trend ›
+          History ${icon('chevron_right', 14)}
         </button>
       </div>
 

@@ -67,11 +67,15 @@ func main() {
 func runServe(cfg config.Config, args []string) error {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	addr := fs.String("addr", cfg.Addr, "HTTP listen address")
+	mobileAddr := fs.String("mobile-addr", cfg.MobileAddr, "Optional second HTTP listen address serving the mobile UI")
+	uiMode := fs.String("ui-mode", cfg.UIMode, "UI layout mode for -addr (auto, desktop, mobile)")
 	dbPath := fs.String("db", cfg.DBPath, "SQLite WAL database path")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	cfg.Addr = *addr
+	cfg.MobileAddr = *mobileAddr
+	cfg.UIMode = *uiMode
 	cfg.DBPath = *dbPath
 
 	repo, err := sqlite.Open(cfg.DBPath)
@@ -93,10 +97,30 @@ func runServe(cfg config.Config, args []string) error {
 	go runBackgroundSync(ctx, cfg, ghSvc, garSvc)
 
 	srv := api.NewServer(cfg, repo)
+	primaryMode := cfg.UIMode
+	if cfg.MobileAddr != "" && (primaryMode == "" || primaryMode == "auto") {
+		primaryMode = "desktop"
+	}
 	httpSrv := &http.Server{
 		Addr:              cfg.Addr,
-		Handler:           srv.Router(),
+		Handler:           srv.RouterForUIMode(primaryMode),
 		ReadHeaderTimeout: 10 * time.Second,
+	}
+
+	var mobileSrv *http.Server
+	errCh := make(chan error, 2)
+	if cfg.MobileAddr != "" {
+		mobileSrv = &http.Server{
+			Addr:              cfg.MobileAddr,
+			Handler:           srv.RouterForUIMode("mobile"),
+			ReadHeaderTimeout: 10 * time.Second,
+		}
+		go func() {
+			log.Printf("Autofit mobile UI listening on %s", cfg.MobileAddr)
+			if err := mobileSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				errCh <- err
+			}
+		}()
 	}
 
 	go func() {
@@ -104,13 +128,26 @@ func runServe(cfg config.Config, args []string) error {
 		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_ = httpSrv.Shutdown(shutCtx)
+		if mobileSrv != nil {
+			_ = mobileSrv.Shutdown(shutCtx)
+		}
 	}()
 
-	log.Printf("Autofit v0 listening on %s (SQLite WAL: %s)", cfg.Addr, cfg.DBPath)
-	if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	log.Printf("Autofit listening on %s (ui=%s, db=%s)", cfg.Addr, primaryMode, cfg.DBPath)
+	go func() {
+		if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			errCh <- err
+		} else {
+			errCh <- nil
+		}
+	}()
+
+	select {
+	case err := <-errCh:
 		return err
+	case <-ctx.Done():
+		return nil
 	}
-	return nil
 }
 
 func runBackgroundSync(ctx context.Context, cfg config.Config, gh *googlehealth.Service, gar *garmin.Service) {

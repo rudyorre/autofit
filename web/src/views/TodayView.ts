@@ -1,6 +1,7 @@
 import type { BootstrapPayload, DayCardDTO } from '../api/types';
 import { buildSparklineSVG } from '../components/CapsuleChart';
 import { renderConcentricHeroRingsSVG, renderScoreHorseshoeSVG } from '../components/GappedRing';
+import { icon } from '../components/Icons';
 
 export function renderTodayViewHTML(data: BootstrapPayload, stepMode: '24h' | '7d'): string {
   const day: DayCardDTO = data.week_strip[data.selected_index] || data.week_strip[data.week_strip.length - 1] || {
@@ -83,7 +84,7 @@ export function renderTodayViewHTML(data: BootstrapPayload, stepMode: '24h' | '7
           <div class="m3-pair-l clickable-tile" data-open-metric="readiness" style="display: flex; flex-direction: column; justify-content: space-between; gap: 10px;">
             <div style="display: flex; align-items: center; justify-content: space-between;">
               <span style="font-size: 13px; font-weight: 700;">Readiness</span>
-              <span style="font-size: 11px; color: var(--m3-teal); font-weight: 700;">4y ›</span>
+              <span style="font-size: 11px; color: var(--m3-teal); font-weight: 700;">History ${icon('chevron_right', 13)}</span>
             </div>
             <div style="display: flex; align-items: center; gap: 10px;">
               ${renderScoreHorseshoeSVG(day.readiness, 'var(--m3-teal)', 'var(--m3-teal-track)')}
@@ -100,7 +101,7 @@ export function renderTodayViewHTML(data: BootstrapPayload, stepMode: '24h' | '7
           <div class="m3-pair-r clickable-tile" data-open-metric="sleep" style="display: flex; flex-direction: column; justify-content: space-between; gap: 10px;">
             <div style="display: flex; align-items: center; justify-content: space-between;">
               <span style="font-size: 13px; font-weight: 700;">Sleep</span>
-              <span style="font-size: 11px; color: var(--m3-blue); font-weight: 700;">4y ›</span>
+              <span style="font-size: 11px; color: var(--m3-blue); font-weight: 700;">History ${icon('chevron_right', 13)}</span>
             </div>
             <div style="display: flex; align-items: center; gap: 10px;">
               ${renderScoreHorseshoeSVG(day.sleep_score, 'var(--m3-blue)', 'var(--m3-blue-track)')}
@@ -154,7 +155,7 @@ export function renderTodayViewHTML(data: BootstrapPayload, stepMode: '24h' | '7
           <div class="m3-pair-r clickable-tile" data-open-metric="rhr" style="display: flex; flex-direction: column; justify-content: space-between; gap: 8px;">
             <div style="display: flex; align-items: center; justify-content: space-between;">
               <span style="font-size: 13px; font-weight: 700;">Resting HR</span>
-              <span style="font-size: 11px; color: var(--m3-coral); font-weight: 700;">4y ›</span>
+              <span style="font-size: 11px; color: var(--m3-coral); font-weight: 700;">History ${icon('chevron_right', 13)}</span>
             </div>
             <div style="display: flex; align-items: baseline; gap: 4px;">
               <span class="tabular" style="font-size: 24px; font-weight: 800;">${Math.round(day.rhr)}</span>
@@ -171,7 +172,7 @@ export function renderTodayViewHTML(data: BootstrapPayload, stepMode: '24h' | '7
       <div class="m3-card" style="padding: 14px 16px; display: flex; flex-direction: column; gap: 10px;">
         <div style="display: flex; align-items: center; justify-content: space-between;">
           <strong style="font-size: 13px;">Overnight Health Vitals (Fitbit Air → Google Health)</strong>
-          <span style="font-size: 11px; color: var(--m3-ink-2);">Tap any metric for 4y curve</span>
+          <span style="font-size: 11px; color: var(--m3-ink-2);">Tap any metric for history</span>
         </div>
         <div class="m3-carousel vitals-row">
           <div class="m3-carousel-item clickable-tile" data-open-metric="hrv" style="background: var(--m3-surface-dim); border-radius: 18px; padding: 11px 12px;">
@@ -219,7 +220,7 @@ export function renderTodayViewHTML(data: BootstrapPayload, stepMode: '24h' | '7
                 }
               </div>
             </div>
-            <span class="m3-pill">Splits ›</span>
+            <span class="m3-pill">Splits ${icon('chevron_right', 13)}</span>
           </div>
 
           <div class="m3-seam-bot clickable-tile" data-switch-tab="lift" style="padding: 14px 16px; display: flex; align-items: center; justify-content: space-between; gap: 10px;">
@@ -244,7 +245,7 @@ export function renderTodayViewHTML(data: BootstrapPayload, stepMode: '24h' | '7
           <div class="m3-pair-l" style="display: flex; flex-direction: column; justify-content: space-between; gap: 8px;">
             <div class="clickable-tile" data-open-metric="weight" style="display: flex; align-items: center; justify-content: space-between;">
               <span style="font-size: 13px; font-weight: 700;">Weight (EWMA)</span>
-              <span style="font-size: 11px; color: var(--m3-teal); font-weight: 700;">4y ›</span>
+              <span style="font-size: 11px; color: var(--m3-teal); font-weight: 700;">History ${icon('chevron_right', 13)}</span>
             </div>
             <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px;">
               <div>
@@ -274,7 +275,7 @@ export function renderTodayViewHTML(data: BootstrapPayload, stepMode: '24h' | '7
           <div class="m3-pair-r clickable-tile" data-open-metric="body_fat" style="display: flex; flex-direction: column; justify-content: space-between; gap: 8px;">
             <div style="display: flex; align-items: center; justify-content: space-between;">
               <span style="font-size: 13px; font-weight: 700;">Body Comp</span>
-              <span style="font-size: 11px; color: var(--m3-teal); font-weight: 700;">4y ›</span>
+              <span style="font-size: 11px; color: var(--m3-teal); font-weight: 700;">History ${icon('chevron_right', 13)}</span>
             </div>
             <div>
               <div class="tabular" style="font-size: 22px; font-weight: 800;">

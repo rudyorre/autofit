@@ -314,6 +314,156 @@ func (s *Store) GetExerciseBySlug(ctx context.Context, userID, slug string) (*st
 	return &ex, nil
 }
 
+func slugifyExerciseName(name string) string {
+	var b strings.Builder
+	prevDash := false
+	for _, r := range strings.ToLower(strings.TrimSpace(name)) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			b.WriteRune(r)
+			prevDash = false
+		} else if !prevDash && b.Len() > 0 {
+			b.WriteByte('-')
+			prevDash = true
+		}
+	}
+	s := strings.Trim(b.String(), "-")
+	if s == "" {
+		return "exercise-" + NewID()[:8]
+	}
+	return s
+}
+
+func (s *Store) CreateExercise(ctx context.Context, ex *store.Exercise, splitID string) (*store.Exercise, error) {
+	userID := normalizeUser(ex.UserID)
+	name := strings.TrimSpace(ex.Name)
+	if name == "" {
+		return nil, fmt.Errorf("exercise name is required")
+	}
+	primary := strings.ToLower(strings.TrimSpace(ex.PrimaryMuscle))
+	if primary == "" {
+		primary = "chest"
+	}
+	equip := strings.ToLower(strings.TrimSpace(ex.DefaultEquipment))
+	if equip == "" {
+		equip = "machine"
+	}
+	loadMode := strings.ToLower(strings.TrimSpace(ex.LoadMode))
+	tare := ex.DefaultTareLb
+	if loadMode == "" {
+		switch equip {
+		case "olympic_bar":
+			loadMode = "plates_per_side"
+			if tare == 0 {
+				tare = 45
+			}
+		case "smith":
+			loadMode = "plates_per_side"
+			if tare == 0 {
+				tare = 20
+			}
+		case "sled":
+			loadMode = "plates_per_side"
+			if tare == 0 {
+				tare = 125
+			}
+		case "dumbbell_pair":
+			loadMode = "per_hand"
+		case "bodyweight":
+			loadMode = "bodyweight_plus"
+		default:
+			loadMode = "stack_total"
+		}
+	}
+	sets := ex.DefaultSets
+	if sets <= 0 {
+		sets = 4
+	}
+	reps := ex.DefaultReps
+	if reps <= 0 {
+		reps = 10
+	}
+
+	baseSlug := strings.TrimSpace(ex.Slug)
+	if baseSlug == "" {
+		baseSlug = slugifyExerciseName(name)
+	}
+	slug := baseSlug
+	for i := 2; i < 100; i++ {
+		existing, err := s.GetExerciseBySlug(ctx, userID, slug)
+		if err != nil {
+			return nil, err
+		}
+		if existing == nil {
+			break
+		}
+		slug = fmt.Sprintf("%s-%d", baseSlug, i)
+	}
+
+	out := &store.Exercise{
+		ID:               "ex-" + slug,
+		UserID:           userID,
+		Slug:             slug,
+		Name:             name,
+		PrimaryMuscle:    primary,
+		SecondaryMuscles: ex.SecondaryMuscles,
+		DefaultEquipment: equip,
+		DefaultTareLb:    tare,
+		LoadMode:         loadMode,
+		DefaultSets:      sets,
+		DefaultReps:      reps,
+		LegacyAliases:    ex.LegacyAliases,
+	}
+	if out.SecondaryMuscles == nil {
+		out.SecondaryMuscles = []string{}
+	}
+	if out.LegacyAliases == nil {
+		out.LegacyAliases = []string{}
+	}
+
+	secBytes, _ := json.Marshal(out.SecondaryMuscles)
+	aliasBytes, _ := json.Marshal(out.LegacyAliases)
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	_, err = tx.ExecContext(ctx, `
+		INSERT INTO exercises (
+			id, user_id, slug, name, primary_muscle, secondary_muscles_json,
+			default_equipment, default_tare_lb, load_mode, default_sets, default_reps, legacy_aliases_json
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, out.ID, out.UserID, out.Slug, out.Name, out.PrimaryMuscle, string(secBytes),
+		out.DefaultEquipment, out.DefaultTareLb, out.LoadMode, out.DefaultSets, out.DefaultReps, string(aliasBytes))
+	if err != nil {
+		return nil, fmt.Errorf("insert exercise: %w", err)
+	}
+
+	if strings.TrimSpace(splitID) != "" {
+		var resolvedSplitID string
+		err := tx.QueryRowContext(ctx, `
+			SELECT id FROM split_templates WHERE user_id = ? AND (id = ? OR slug = ?) LIMIT 1
+		`, userID, splitID, splitID).Scan(&resolvedSplitID)
+		if err == nil && resolvedSplitID != "" {
+			var maxPos int
+			_ = tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(position), 0) FROM split_template_items WHERE split_id = ?`, resolvedSplitID).Scan(&maxPos)
+			_, err = tx.ExecContext(ctx, `
+				INSERT INTO split_template_items (id, user_id, split_id, position, exercise_id, target_sets, target_reps)
+				VALUES (?, ?, ?, ?, ?, ?, ?)
+			`, NewID(), userID, resolvedSplitID, maxPos+1, out.ID, out.DefaultSets, out.DefaultReps)
+			if err != nil {
+				return nil, fmt.Errorf("attach exercise to split: %w", err)
+			}
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (s *Store) ListSplitTemplates(ctx context.Context, userID string) ([]store.SplitTemplate, error) {
 	userID = normalizeUser(userID)
 	exs, err := s.ListExercises(ctx, userID)
@@ -387,6 +537,9 @@ func (s *Store) UpsertWorkout(ctx context.Context, w *store.Workout) error {
 	if w.Source == "" {
 		w.Source = "autofit_pwa"
 	}
+	if w.Status == "" {
+		w.Status = "completed"
+	}
 
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -395,18 +548,21 @@ func (s *Store) UpsertWorkout(ctx context.Context, w *store.Workout) error {
 	defer func() { _ = tx.Rollback() }()
 
 	_, err = tx.ExecContext(ctx, `
-		INSERT INTO workouts (id, user_id, started_at, local_date, split_id, title, source, external_id, notes, google_health_datapoint_id)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO workouts (id, user_id, started_at, local_date, split_id, program_day_id, status, ended_at, title, source, external_id, notes, google_health_datapoint_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			started_at = excluded.started_at,
 			local_date = excluded.local_date,
 			split_id = excluded.split_id,
+			program_day_id = excluded.program_day_id,
+			status = excluded.status,
+			ended_at = excluded.ended_at,
 			title = excluded.title,
 			source = excluded.source,
 			external_id = excluded.external_id,
 			notes = excluded.notes,
 			google_health_datapoint_id = excluded.google_health_datapoint_id
-	`, w.ID, w.UserID, w.StartedAt.UTC().Format(time.RFC3339), w.LocalDate, w.SplitID, w.Title, w.Source, w.ExternalID, w.Notes, w.GoogleHealthDatapointID)
+	`, w.ID, w.UserID, w.StartedAt.UTC().Format(time.RFC3339), w.LocalDate, w.SplitID, w.ProgramDayID, w.Status, w.EndedAt, w.Title, w.Source, w.ExternalID, w.Notes, w.GoogleHealthDatapointID)
 	if err != nil {
 		return err
 	}
@@ -467,7 +623,7 @@ func (s *Store) ListWorkouts(ctx context.Context, userID string, limit int) ([]s
 		limit = 200
 	}
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, user_id, started_at, local_date, split_id, title, source, external_id, notes, google_health_datapoint_id
+		SELECT id, user_id, started_at, local_date, split_id, program_day_id, status, ended_at, title, source, external_id, notes, google_health_datapoint_id
 		FROM workouts WHERE user_id = ? ORDER BY local_date DESC, started_at DESC LIMIT ?
 	`, userID, limit)
 	if err != nil {
@@ -481,7 +637,7 @@ func (s *Store) ListWorkouts(ctx context.Context, userID string, limit int) ([]s
 	for rows.Next() {
 		var w store.Workout
 		var ts string
-		if err := rows.Scan(&w.ID, &w.UserID, &ts, &w.LocalDate, &w.SplitID, &w.Title, &w.Source, &w.ExternalID, &w.Notes, &w.GoogleHealthDatapointID); err != nil {
+		if err := rows.Scan(&w.ID, &w.UserID, &ts, &w.LocalDate, &w.SplitID, &w.ProgramDayID, &w.Status, &w.EndedAt, &w.Title, &w.Source, &w.ExternalID, &w.Notes, &w.GoogleHealthDatapointID); err != nil {
 			return nil, err
 		}
 		w.StartedAt, _ = time.Parse(time.RFC3339, ts)

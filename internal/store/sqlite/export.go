@@ -57,6 +57,7 @@ func (s *Store) ExportBackup(ctx context.Context, userID string) (*store.BackupB
 	phases, _ := s.ListTrainingPhases(ctx, userID)
 	checkins, _ := s.ListDailyCheckins(ctx, userID, "", "")
 	mobTests, _ := s.ListMobilityTests(ctx, userID)
+	programs, _ := s.ListWorkoutPrograms(ctx, userID)
 
 	return &store.BackupBundle{
 		ExportedAt:       time.Now().UTC(),
@@ -73,6 +74,7 @@ func (s *Store) ExportBackup(ctx context.Context, userID string) (*store.BackupB
 		TrainingPhases:   phases,
 		DailyCheckins:    checkins,
 		MobilityTests:    mobTests,
+		WorkoutPrograms:  programs,
 	}, nil
 }
 

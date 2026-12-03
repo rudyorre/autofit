@@ -55,6 +55,18 @@ type MetricCatalogItem struct {
 	SampleCnt  int    `json:"sample_cnt"`
 }
 
+type PeriodStat struct {
+	Key       string  `json:"key"`        // 3m | ytd | 1y | all
+	Label     string  `json:"label"`      // 3M | YTD | 1Y | All Time
+	HasData   bool    `json:"has_data"`
+	Delta     float64 `json:"delta"`
+	PctChange float64 `json:"pct_change"`
+	DeltaText string  `json:"delta_text"`
+	PctText   string  `json:"pct_text"`
+	Positive  bool    `json:"positive"`
+	Neutral   bool    `json:"neutral"`
+}
+
 type TrendPayload struct {
 	Key                string              `json:"key"`
 	Horizon            string              `json:"horizon"`
@@ -69,6 +81,7 @@ type TrendPayload struct {
 	DeltaFormatted     string              `json:"delta"`
 	ConsistencySummary string              `json:"summary"`
 	DiagnosticInsight  string              `json:"insight"`
+	PeriodStats        []PeriodStat        `json:"period_stats,omitempty"`
 	Labels             []string            `json:"labels"`
 	BucketDates        []string            `json:"bucket_dates"`
 	Series             []*float64          `json:"series"` // nil = explicit No-Data hiatus!
@@ -81,6 +94,119 @@ type TrendPayload struct {
 	RefLow             float64             `json:"ref_low,omitempty"`
 	RefHigh            float64             `json:"ref_high,omitempty"`
 	OptimalHigh        float64             `json:"optimal_high,omitempty"`
+}
+
+type TimedValue struct {
+	Date  time.Time
+	Value float64
+}
+
+// ComputePeriodStats computes stock-market-style 3M, YTD, 1Y, and All Time stats from ascending time-series samples.
+func ComputePeriodStats(points []TimedValue, unit string, invertGood bool, ref time.Time) []PeriodStat {
+	if ref.IsZero() {
+		ref = time.Now().UTC()
+	}
+	if len(points) > 0 && points[len(points)-1].Date.After(ref) {
+		ref = points[len(points)-1].Date
+	}
+
+	defs := []struct {
+		key    string
+		label  string
+		cutoff time.Time
+		all    bool
+	}{
+		{"3m", "3M", ref.AddDate(0, -3, 0), false},
+		{"ytd", "YTD", time.Date(ref.Year(), 1, 1, 0, 0, 0, 0, time.UTC), false},
+		{"1y", "1Y", ref.AddDate(-1, 0, 0), false},
+		{"all", "All Time", time.Time{}, true},
+	}
+
+	out := make([]PeriodStat, 0, len(defs))
+	for _, d := range defs {
+		st := PeriodStat{
+			Key:       d.key,
+			Label:     d.label,
+			DeltaText: "—",
+			PctText:   "—",
+			Neutral:   true,
+		}
+		if len(points) == 0 {
+			out = append(out, st)
+			continue
+		}
+
+		last := points[len(points)-1]
+		var base TimedValue
+		foundBase := false
+
+		if d.all {
+			base = points[0]
+			foundBase = true
+		} else if !last.Date.Before(d.cutoff) {
+			// Latest point falls inside this window. Prefer the last observation on/before cutoff
+			// (stock-style prior period close), otherwise earliest observation inside the window if >=2 dates.
+			for i := len(points) - 1; i >= 0; i-- {
+				if !points[i].Date.After(d.cutoff) {
+					base = points[i]
+					foundBase = true
+					break
+				}
+			}
+			if !foundBase {
+				for _, pt := range points {
+					if !pt.Date.Before(d.cutoff) && pt.Date.Before(last.Date) {
+						base = pt
+						foundBase = true
+						break
+					}
+				}
+			}
+		}
+
+		if !foundBase {
+			out = append(out, st)
+			continue
+		}
+
+		diff := math.Round((last.Value-base.Value)*10) / 10
+		pct := 0.0
+		if base.Value > 0 {
+			pct = math.Round(((last.Value-base.Value)/base.Value)*1000) / 10
+		}
+		sign := "+"
+		if diff < 0 {
+			sign = ""
+		}
+		pctSign := "+"
+		if pct < 0 {
+			pctSign = ""
+		}
+
+		st.HasData = true
+		st.Delta = diff
+		st.PctChange = pct
+		if diff == 0 {
+			st.DeltaText = fmt.Sprintf("0 %s", unit)
+			st.PctText = "0%"
+			st.Neutral = true
+		} else {
+			st.DeltaText = fmt.Sprintf("%s%g %s", sign, diff, unit)
+			if math.Abs(pct) >= 10 || pct == math.Trunc(pct) {
+				st.PctText = fmt.Sprintf("%s%.0f%%", pctSign, pct)
+			} else {
+				st.PctText = fmt.Sprintf("%s%.1f%%", pctSign, pct)
+			}
+			st.Neutral = false
+			if invertGood {
+				st.Positive = diff < 0
+			} else {
+				st.Positive = diff > 0
+			}
+		}
+		out = append(out, st)
+	}
+	return out
 }
 
 type rawSample struct {
@@ -647,17 +773,30 @@ func bucketizeAndAnalyze(cfg bucketConfig) *TrendPayload {
 		startDate = ref.AddDate(0, 0, -180)
 		bucketDays = 14
 		labelFmt = "Jan 2"
+	case "ytd":
+		startDate = time.Date(ref.Year(), 1, 1, 0, 0, 0, 0, time.UTC)
+		spanDays := int(ref.Sub(startDate).Hours() / 24)
+		if spanDays <= 45 {
+			bucketDays = 3
+		} else if spanDays <= 130 {
+			bucketDays = 7
+		} else {
+			bucketDays = 14
+		}
+		labelFmt = "Jan 2"
 	case "1y":
 		startDate = ref.AddDate(-1, 0, 0)
 		bucketDays = 14
 		labelFmt = "Jan '06"
-	default: // "all" ('22-'26)
+	default: // "all" (full recorded history)
 		cfg.Horizon = "all"
-		startDate = time.Date(2022, 2, 1, 0, 0, 0, 0, time.UTC)
-		if len(cfg.Samples) > 0 && cfg.Samples[0].Date.Before(startDate) {
-			startDate = time.Date(cfg.Samples[0].Date.Year(), cfg.Samples[0].Date.Month(), 1, 0, 0, 0, 0, time.UTC)
+		if len(cfg.Samples) > 0 {
+			first := cfg.Samples[0].Date
+			startDate = time.Date(first.Year(), first.Month(), 1, 0, 0, 0, 0, time.UTC)
+		} else {
+			startDate = time.Date(ref.Year()-1, ref.Month(), 1, 0, 0, 0, 0, time.UTC)
 		}
-		bucketDays = 60 // Clean ~28-30 bi-monthly buckets across 4.5+ years (matching Material 3 reference!)
+		bucketDays = 60
 		labelFmt = "Jan '06"
 	}
 
@@ -669,10 +808,14 @@ func bucketizeAndAnalyze(cfg bucketConfig) *TrendPayload {
 	}
 	var windows []bucketWindow
 	if cfg.Horizon == "all" {
-		// Bi-monthly calendar windows starting Feb 2022 -> refDate
+		// Adaptive calendar windows from earliest data -> refDate (monthly if <=18m, bi-monthly if >18m)
+		monthStep := 2
+		if ref.Sub(startDate).Hours()/24 <= 540 {
+			monthStep = 1
+		}
 		cur := time.Date(startDate.Year(), startDate.Month(), 1, 0, 0, 0, 0, time.UTC)
 		for !cur.After(ref) {
-			next := cur.AddDate(0, 2, 0)
+			next := cur.AddDate(0, monthStep, 0)
 			windows = append(windows, bucketWindow{
 				start: cur,
 				end:   next.Add(-time.Second),
@@ -875,13 +1018,21 @@ func bucketizeAndAnalyze(cfg bucketConfig) *TrendPayload {
 		}
 	}
 
-	// Build 28-cell 2022->2026 bi-monthly consistency strip so bottom strip always shows multi-year consistency context
-	stripStart := time.Date(2022, 2, 1, 0, 0, 0, 0, time.UTC)
+	// Build all-time consistency density strip from earliest recorded sample -> refDate
+	stripStart := time.Date(ref.Year()-1, ref.Month(), 1, 0, 0, 0, 0, time.UTC)
+	if len(cfg.Samples) > 0 {
+		first := cfg.Samples[0].Date
+		stripStart = time.Date(first.Year(), first.Month(), 1, 0, 0, 0, 0, time.UTC)
+	}
+	stripStepMonths := 2
+	if ref.Sub(stripStart).Hours()/24 <= 540 {
+		stripStepMonths = 1
+	}
 	var mLabels []string
 	var mDensity []int
 	curM := stripStart
 	for !curM.After(ref) {
-		nextM := curM.AddDate(0, 2, 0)
+		nextM := curM.AddDate(0, stripStepMonths, 0)
 		cnt := 0
 		for _, s := range cfg.Samples {
 			if !s.Date.Before(curM) && s.Date.Before(nextM) {
@@ -893,10 +1044,17 @@ func bucketizeAndAnalyze(cfg bucketConfig) *TrendPayload {
 		curM = nextM
 	}
 
+	// Compute stock-style period performance stats (3M, YTD, 1Y, All Time)
+	timedPts := make([]TimedValue, 0, len(cfg.Samples))
+	for _, s := range cfg.Samples {
+		timedPts = append(timedPts, TimedValue{Date: s.Date, Value: s.Value})
+	}
+	periodStats := ComputePeriodStats(timedPts, cfg.Unit, cfg.InvertGood, ref)
+
 	// Compute headline Current, Delta, Summary & Rule-Based Diagnostic Insight
 	curStr, deltaStr := "--", "No data yet"
 	summaryStr := "No logged samples in window"
-	insightStr := "Import your .xlsx workout sheet, .FIT runs, or SMART Health Link to populate longitudinal curves."
+	insightStr := "Log workouts or import your workout history to track progress over time."
 
 	if firstActive >= 0 && lastActive >= 0 {
 		firstVal := *series[firstActive]
@@ -932,6 +1090,7 @@ func bucketizeAndAnalyze(cfg bucketConfig) *TrendPayload {
 		DeltaFormatted:     deltaStr,
 		ConsistencySummary: summaryStr,
 		DiagnosticInsight:  insightStr,
+		PeriodStats:        periodStats,
 		Labels:             labels,
 		BucketDates:        bucketDates,
 		Series:             series,

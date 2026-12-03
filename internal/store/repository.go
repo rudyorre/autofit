@@ -71,12 +71,137 @@ type Workout struct {
 	StartedAt               time.Time    `json:"started_at"`
 	LocalDate               string       `json:"local_date"`
 	SplitID                 string       `json:"split_id,omitempty"`
+	ProgramDayID            string       `json:"program_day_id,omitempty"`
+	Status                  string       `json:"status,omitempty"` // in_progress | completed
+	EndedAt                 string       `json:"ended_at,omitempty"`
 	Title                   string       `json:"title"`
 	Source                  string       `json:"source"` // autofit_pwa | legacy_sheet | google_health_api
 	ExternalID              string       `json:"external_id,omitempty"`
 	Notes                   string       `json:"notes,omitempty"`
 	GoogleHealthDatapointID string       `json:"google_health_datapoint_id,omitempty"`
 	Sets                    []WorkoutSet `json:"sets,omitempty"`
+}
+
+type ProgramDayItem struct {
+	ID           string `json:"id"`
+	DayID        string `json:"day_id"`
+	Position     int    `json:"position"`
+	ExerciseID   string `json:"exercise_id"`
+	ExerciseSlug string `json:"exercise_slug,omitempty"`
+	ExerciseName string `json:"exercise_name,omitempty"`
+	TargetSets   int    `json:"target_sets"`
+	TargetReps   int    `json:"target_reps"`
+}
+
+type ProgramDay struct {
+	ID            string           `json:"id"`
+	ProgramID     string           `json:"program_id"`
+	Position      int              `json:"position"`
+	Name          string           `json:"name"`
+	TargetMuscles []string         `json:"target_muscles"`
+	Items         []ProgramDayItem `json:"items,omitempty"`
+}
+
+type WorkoutProgram struct {
+	ID                string            `json:"id"`
+	UserID            string            `json:"user_id"`
+	Name              string            `json:"name"`
+	PresetKey         string            `json:"preset_key"`
+	WeeklyLiftTarget  int               `json:"weekly_lift_target"`
+	WeekdayRhythm     map[string]string `json:"weekday_rhythm"` // mon..sun -> "" | "lift" | "active"
+	NextDayOverrideID string            `json:"next_day_override_id,omitempty"`
+	OverrideSetAt     string            `json:"override_set_at,omitempty"`
+	IsActive          bool              `json:"is_active"`
+	Days              []ProgramDay      `json:"days"`
+	CreatedAt         time.Time         `json:"created_at"`
+	UpdatedAt         time.Time         `json:"updated_at"`
+}
+
+func DefaultWorkoutProgram(userID string) *WorkoutProgram {
+	presets := BuiltInProgramPresets(userID)
+	return &presets[0]
+}
+
+func BuiltInProgramPresets(userID string) []WorkoutProgram {
+	if userID == "" {
+		userID = DefaultUserID
+	}
+	now := time.Now().UTC()
+	return []WorkoutProgram{
+		{
+			ID:               "prog-ppl-legs-shoulders",
+			UserID:           userID,
+			Name:             "PPL (Legs & Shoulders)",
+			PresetKey:        "ppl_legs_shoulders",
+			WeeklyLiftTarget: 3,
+			WeekdayRhythm:    map[string]string{},
+			IsActive:         true,
+			Days: []ProgramDay{
+				{ID: "day-ppl-ls-push", ProgramID: "prog-ppl-legs-shoulders", Position: 1, Name: "Push", TargetMuscles: []string{"chest", "triceps"}},
+				{ID: "day-ppl-ls-pull", ProgramID: "prog-ppl-legs-shoulders", Position: 2, Name: "Pull", TargetMuscles: []string{"lats", "middle_back", "lower_back", "biceps"}},
+				{ID: "day-ppl-ls-legs", ProgramID: "prog-ppl-legs-shoulders", Position: 3, Name: "Legs & Shoulders", TargetMuscles: []string{"quadriceps", "hamstrings", "glutes", "calves", "adductors", "abductors", "shoulders"}},
+			},
+			CreatedAt: now,
+			UpdatedAt: now,
+		},
+		{
+			ID:               "prog-ppl-classic",
+			UserID:           userID,
+			Name:             "PPL (Classic)",
+			PresetKey:        "ppl_classic",
+			WeeklyLiftTarget: 3,
+			WeekdayRhythm:    map[string]string{},
+			Days: []ProgramDay{
+				{ID: "day-ppl-c-push", ProgramID: "prog-ppl-classic", Position: 1, Name: "Push", TargetMuscles: []string{"chest", "shoulders", "triceps"}},
+				{ID: "day-ppl-c-pull", ProgramID: "prog-ppl-classic", Position: 2, Name: "Pull", TargetMuscles: []string{"lats", "middle_back", "lower_back", "biceps"}},
+				{ID: "day-ppl-c-legs", ProgramID: "prog-ppl-classic", Position: 3, Name: "Legs", TargetMuscles: []string{"quadriceps", "hamstrings", "glutes", "calves", "adductors", "abductors"}},
+			},
+			CreatedAt: now,
+			UpdatedAt: now,
+		},
+		{
+			ID:               "prog-upper-lower",
+			UserID:           userID,
+			Name:             "Upper / Lower",
+			PresetKey:        "upper_lower",
+			WeeklyLiftTarget: 3,
+			WeekdayRhythm:    map[string]string{},
+			Days: []ProgramDay{
+				{ID: "day-ul-upper", ProgramID: "prog-upper-lower", Position: 1, Name: "Upper", TargetMuscles: []string{"chest", "lats", "middle_back", "shoulders", "biceps", "triceps"}},
+				{ID: "day-ul-lower", ProgramID: "prog-upper-lower", Position: 2, Name: "Lower", TargetMuscles: []string{"quadriceps", "hamstrings", "glutes", "calves", "adductors", "abductors"}},
+			},
+			CreatedAt: now,
+			UpdatedAt: now,
+		},
+		{
+			ID:               "prog-full-body",
+			UserID:           userID,
+			Name:             "Full Body",
+			PresetKey:        "full_body",
+			WeeklyLiftTarget: 3,
+			WeekdayRhythm:    map[string]string{},
+			Days: []ProgramDay{
+				{ID: "day-fb-main", ProgramID: "prog-full-body", Position: 1, Name: "Full Body", TargetMuscles: []string{"chest", "lats", "middle_back", "quadriceps", "hamstrings", "shoulders"}},
+			},
+			CreatedAt: now,
+			UpdatedAt: now,
+		},
+		{
+			ID:               "prog-arnold",
+			UserID:           userID,
+			Name:             "Arnold Split",
+			PresetKey:        "arnold",
+			WeeklyLiftTarget: 3,
+			WeekdayRhythm:    map[string]string{},
+			Days: []ProgramDay{
+				{ID: "day-arn-cb", ProgramID: "prog-arnold", Position: 1, Name: "Chest & Back", TargetMuscles: []string{"chest", "lats", "middle_back", "lower_back"}},
+				{ID: "day-arn-sa", ProgramID: "prog-arnold", Position: 2, Name: "Shoulders & Arms", TargetMuscles: []string{"shoulders", "biceps", "triceps"}},
+				{ID: "day-arn-legs", ProgramID: "prog-arnold", Position: 3, Name: "Legs", TargetMuscles: []string{"quadriceps", "hamstrings", "glutes", "calves", "adductors", "abductors"}},
+			},
+			CreatedAt: now,
+			UpdatedAt: now,
+		},
+	}
 }
 
 type DailySummary struct {
@@ -291,8 +416,8 @@ type FeatureFlags struct {
 func DefaultFeatureFlags() FeatureFlags {
 	return FeatureFlags{
 		PillarStrength:       true,
-		PillarCardio:         true,
-		PillarSleep:          true,
+		PillarCardio:         false,
+		PillarSleep:          false,
 		PillarWeight:         false,
 		PillarBodyFat:        false,
 		PillarFlexibility:    false,
@@ -381,9 +506,9 @@ func DefaultTrainingPhase(userID, startDate string) *TrainingPhase {
 	return &TrainingPhase{
 		ID:           "phase-default",
 		UserID:       userID,
-		Name:         "Strength & Cardio Build",
+		Name:         "Strength Build",
 		StartDate:    startDate,
-		FocusPillars: []string{"strength", "cardio"},
+		FocusPillars: []string{"strength"},
 		Targets: map[string]float64{
 			"strength": 75,
 			"cardio":   80,
@@ -397,7 +522,7 @@ func DefaultTrainingPhase(userID, startDate string) *TrainingPhase {
 			"flexibility": 65,
 			"screen_time": 65,
 		},
-		Notes:     "Push meaningful progress on Strength and Cardio while holding Sleep above baseline.",
+		Notes:     "Focus on meaningful strength progression across core lifts.",
 		IsActive:  true,
 		CreatedAt: time.Now().UTC(),
 	}
@@ -442,6 +567,7 @@ type BackupBundle struct {
 	TrainingPhases   []TrainingPhase    `json:"training_phases,omitempty"`
 	DailyCheckins    []DailyCheckin     `json:"daily_checkins,omitempty"`
 	MobilityTests    []MobilityTest     `json:"mobility_tests,omitempty"`
+	WorkoutPrograms  []WorkoutProgram   `json:"workout_programs,omitempty"`
 }
 
 type Repository interface {
@@ -451,8 +577,14 @@ type Repository interface {
 	// Strength & Catalog
 	ListExercises(ctx context.Context, userID string) ([]Exercise, error)
 	GetExerciseBySlug(ctx context.Context, userID, slug string) (*Exercise, error)
+	CreateExercise(ctx context.Context, ex *Exercise, splitID string) (*Exercise, error)
 	ListSplitTemplates(ctx context.Context, userID string) ([]SplitTemplate, error)
+	GetActiveWorkoutProgram(ctx context.Context, userID string) (*WorkoutProgram, error)
+	ListWorkoutPrograms(ctx context.Context, userID string) ([]WorkoutProgram, error)
+	SaveWorkoutProgram(ctx context.Context, p *WorkoutProgram) error
 	UpsertWorkout(ctx context.Context, w *Workout) error
+	GetWorkoutByDate(ctx context.Context, userID, localDate string) (*Workout, error)
+	DeleteWorkout(ctx context.Context, userID, workoutID string) error
 	DeleteWorkoutsBySource(ctx context.Context, userID, source string) error
 	ListWorkouts(ctx context.Context, userID string, limit int) ([]Workout, error)
 	ListWorkoutSetsByExercise(ctx context.Context, userID, exerciseID string) ([]WorkoutSetWithDate, error)

@@ -21,16 +21,16 @@ func TestComputeOnDemandPillarsAndImmediateFormulaRecalc(t *testing.T) {
 		t.Fatalf("seed catalog: %v", err)
 	}
 
-	// Verify default feature flags keep UI focused on Strength + Cardio + Sleep
+	// Verify default feature flags keep UI focused on Strength (lifting) only
 	prefs, err := repo.GetUserPreferences(ctx, store.DefaultUserID)
 	if err != nil {
 		t.Fatalf("get prefs: %v", err)
 	}
-	if !prefs.FeatureFlags.PillarStrength || !prefs.FeatureFlags.PillarCardio || !prefs.FeatureFlags.PillarSleep {
-		t.Fatalf("expected strength, cardio, sleep enabled by default: %+v", prefs.FeatureFlags)
+	if !prefs.FeatureFlags.PillarStrength {
+		t.Fatalf("expected strength enabled by default: %+v", prefs.FeatureFlags)
 	}
-	if prefs.FeatureFlags.PillarScreenTime || prefs.FeatureFlags.PillarFlexibility || prefs.FeatureFlags.ViewHealthLabs || prefs.FeatureFlags.ToolOLSCalibration {
-		t.Fatalf("expected extra pillars/tools feature-flagged off by default: %+v", prefs.FeatureFlags)
+	if prefs.FeatureFlags.PillarCardio || prefs.FeatureFlags.PillarSleep || prefs.FeatureFlags.PillarScreenTime || prefs.FeatureFlags.PillarFlexibility || prefs.FeatureFlags.ViewHealthLabs || prefs.FeatureFlags.ToolOLSCalibration {
+		t.Fatalf("expected non-lifting pillars/tools feature-flagged off by default: %+v", prefs.FeatureFlags)
 	}
 
 	// Seed immutable raw facts across Strength, Cardio, Sleep, Body, Flexibility, Screen Time
@@ -75,8 +75,8 @@ func TestComputeOnDemandPillarsAndImmediateFormulaRecalc(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildPillarDashboard: %v", err)
 	}
-	if dash.EnabledCount != 3 {
-		t.Fatalf("expected 3 enabled pillars by default, got %d", dash.EnabledCount)
+	if dash.EnabledCount != 1 {
+		t.Fatalf("expected 1 enabled pillar by default, got %d", dash.EnabledCount)
 	}
 
 	byKey := map[string]PillarCard{}
@@ -117,9 +117,12 @@ func TestComputeOnDemandPillarsAndImmediateFormulaRecalc(t *testing.T) {
 		t.Fatalf("expected tightening screen time target to immediately lower score on demand: before=%.1f after=%.1f", beforeScreenScore, afterScreenScore)
 	}
 
-	// Verify dynamic historical pillar trend works cleanly
-	tr, err := eng.BuildTrend(ctx, store.DefaultUserID, "pillar:strength", "1m", asOf)
-	if err != nil || tr == nil || tr.Key != "pillar:strength" {
-		t.Fatalf("expected pillar:strength dynamic trend, got %+v err=%v", tr, err)
+	// Verify dynamic historical pillar trend works cleanly including YTD & stock-style period stats
+	tr, err := eng.BuildTrend(ctx, store.DefaultUserID, "pillar:strength", "ytd", asOf)
+	if err != nil || tr == nil || tr.Key != "pillar:strength" || tr.Horizon != "ytd" {
+		t.Fatalf("expected pillar:strength ytd trend, got %+v err=%v", tr, err)
+	}
+	if len(tr.PeriodStats) != 4 {
+		t.Fatalf("expected 4 period stats (3m, ytd, 1y, all), got %d", len(tr.PeriodStats))
 	}
 }

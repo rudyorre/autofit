@@ -1,4 +1,5 @@
 import type { BootstrapPayload, FeatureFlagsDTO } from '../api/types';
+import { icon } from '../components/Icons';
 
 export function renderCheckInDrawerHTML(
   data: BootstrapPayload,
@@ -38,7 +39,7 @@ export function renderCheckInDrawerHTML(
           <button type="button" data-switch-tab="lift" class="m3-btn-tonal" style="padding: 5px 10px;">
             + Log Lift Sets →
           </button>
-          <button type="button" id="btn-close-checkin" class="m3-pill" style="padding: 5px 10px;">✕</button>
+          <button type="button" id="btn-close-checkin" class="m3-pill" style="padding: 5px 10px;" aria-label="Close check-in">${icon('close', 14)}</button>
         </div>
       </div>
 
@@ -235,7 +236,8 @@ export function renderCustomizeDrawerHTML(data: BootstrapPayload, open: boolean)
                 class="m3-chip"
                 data-toggle-flag="${item.flagKey}"
                 data-sel="${flags[item.flagKey] ? 'true' : 'false'}"
-              >${flags[item.flagKey] ? '✓ ' : '+ '}${item.label}</button>
+                style="display: inline-flex; align-items: center; gap: 4px;"
+              >${flags[item.flagKey] ? icon('check', 13, 2.4) : icon('plus', 13)}${item.label}</button>
             `
             ).join('')}
           </div>
@@ -252,7 +254,8 @@ export function renderCustomizeDrawerHTML(data: BootstrapPayload, open: boolean)
                 data-toggle-flag="${item.flagKey}"
                 data-sel="${flags[item.flagKey] ? 'true' : 'false'}"
                 title="${esc(item.desc)}"
-              >${flags[item.flagKey] ? '✓ ' : '+ '}${item.label}</button>
+                style="display: inline-flex; align-items: center; gap: 4px;"
+              >${flags[item.flagKey] ? icon('check', 13, 2.4) : icon('plus', 13)}${item.label}</button>
             `
             ).join('')}
           </div>
@@ -288,7 +291,8 @@ export function renderCustomizeDrawerHTML(data: BootstrapPayload, open: boolean)
                 class="m3-chip"
                 data-toggle-focus="${m.pillarKey}"
                 data-sel="${focusSet.has(m.pillarKey) ? 'true' : 'false'}"
-              >${focusSet.has(m.pillarKey) ? '★ ' : ''}${m.label}</button>
+                style="display: inline-flex; align-items: center; gap: 4px;"
+              >${focusSet.has(m.pillarKey) ? icon('star', 12, 2.2) : ''}${m.label}</button>
             `
               )
               .join('')}
@@ -305,7 +309,7 @@ export function renderCustomizeDrawerHTML(data: BootstrapPayload, open: boolean)
         <div>
           <div style="font-size: 12px; font-weight: 800;">Formula Cohort &amp; Optimal Targets</div>
           <div style="font-size: 11px; color: var(--m3-ink-2);">
-            Composite 0–100 scores are computed purely on demand from raw tables—updating any target recalculates your full history immediately.
+            Scores are computed on demand from your logged data—updating any target recalculates your full history immediately.
           </div>
         </div>
 

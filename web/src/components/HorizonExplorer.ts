@@ -1,12 +1,12 @@
 import type { MetricCatalogItemDTO, TrendPayload } from '../api/types';
+import { icon } from './Icons';
 
 export const HORIZON_OPTIONS = [
-  { key: '7d', label: '7D' },
   { key: '1m', label: '1M' },
   { key: '3m', label: '3M' },
-  { key: '6m', label: '6M' },
+  { key: 'ytd', label: 'YTD' },
   { key: '1y', label: '1Y' },
-  { key: 'all', label: "All ('22–'26)" },
+  { key: 'all', label: 'ALL' },
 ];
 
 export function renderHorizonExplorerHTML(
@@ -18,10 +18,11 @@ export function renderHorizonExplorerHTML(
   const title = trend?.title || 'Bench Press (Working Weight)';
   const current = trend?.current || '--';
   const delta = trend?.delta || 'Loading trajectory…';
-  const summary = trend?.summary || '2022–2026 longitudinal density';
-  const insight = trend?.insight || 'Tap or drag across any regime to inspect exact dates, gaps, plateaus, and equipment shifts.';
+  const summary = trend?.summary || 'All-time consistency';
+  const insight = trend?.insight || 'Tap or drag across the chart to inspect dates, gaps, plateaus, and equipment shifts.';
   const activeKey = trend?.key || 'lift:bench-press';
   const hasAltBar = !!(trend?.alt_series?.points?.length);
+  const periodStats = trend?.period_stats || [];
 
   const chipsHTML = catalog
     .slice(0, 22)
@@ -69,7 +70,7 @@ export function renderHorizonExplorerHTML(
         <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;">
           <div>
             <div style="font-size: 11px; font-weight: 800; color: var(--m3-teal); letter-spacing: 0.04em;">
-              LONG-TERM PROGRESS • GAPS, PLATEAUS &amp; EQUIPMENT REGIMES
+              HISTORY &amp; PROGRESSION
             </div>
             <div id="trend-metric-title" style="font-size: 17px; font-weight: 800; margin-top: 1px;">
               ${escapeHtml(title)}
@@ -82,7 +83,7 @@ export function renderHorizonExplorerHTML(
             </div>
             ${
               showCloseBtn
-                ? `<button type="button" id="btn-close-explorer" class="m3-pill" style="padding: 5px 10px;">✕ Close</button>`
+                ? `<button type="button" id="btn-close-explorer" class="m3-pill" style="padding: 5px 10px;">${icon('close', 13)} Close</button>`
                 : ''
             }
           </div>
@@ -104,9 +105,39 @@ export function renderHorizonExplorerHTML(
             </span>
           </div>
           <div id="trend-scrub-readout" class="tabular" style="font-size: 12px; color: var(--m3-ink-2); font-weight: 600;">
-            Tap/drag chart to inspect plateaus, gaps &amp; rebounds
+            Tap/drag chart to inspect dates, plateaus &amp; gaps
           </div>
         </div>
+
+        ${
+          periodStats.length > 0
+            ? `
+            <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-bottom: 12px;">
+              ${periodStats
+                .map((ps) => {
+                  const isActive = activeHorizon === ps.key;
+                  const valColor = !ps.has_data || ps.neutral
+                    ? 'var(--m3-ink-2)'
+                    : ps.positive
+                      ? 'var(--m3-teal)'
+                      : 'var(--m3-coral)';
+                  return `
+                    <button
+                      type="button"
+                      data-hz-btn="${ps.key}"
+                      style="text-align: left; background: ${isActive ? 'var(--m3-teal-tint)' : 'var(--m3-surface-dim)'}; border: 1.5px solid ${isActive ? 'var(--m3-teal)' : 'transparent'}; border-radius: 14px; padding: 8px 10px; display: flex; flex-direction: column; gap: 1px; transition: background-color 130ms ease, border-color 130ms ease;"
+                    >
+                      <span style="font-size: 10.5px; font-weight: 700; color: ${isActive ? 'var(--m3-on-teal)' : 'var(--m3-ink-2)'};">${escapeHtml(ps.label)}</span>
+                      <span class="tabular" style="font-size: 14px; font-weight: 800; color: ${valColor};">${escapeHtml(ps.pct_text)}</span>
+                      <span class="tabular" style="font-size: 10.5px; color: var(--m3-ink-2);">${escapeHtml(ps.delta_text)}</span>
+                    </button>
+                  `;
+                })
+                .join('')}
+            </div>
+          `
+            : ''
+        }
 
         <div style="width: 100%; height: 204px; position: relative;">
           <canvas id="longTermCanvas" style="width: 100%; height: 100%; cursor: crosshair; touch-action: pan-y;"></canvas>
@@ -137,14 +168,14 @@ export function renderHorizonExplorerHTML(
 
       <div class="m3-seam-bot" style="padding: 12px 16px 14px 16px; display: flex; flex-direction: column; gap: 8px;">
         <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px;">
-          <span style="font-weight: 700;">Consistency Density ('22 → '26)</span>
+          <span style="font-weight: 700;">Consistency Density (All Time)</span>
           <span class="tabular" style="color: var(--m3-ink-2);">${escapeHtml(summary)}</span>
         </div>
         <div class="density-strip">
           ${densityCells}
         </div>
         <div id="trend-insight-banner" style="background: var(--m3-surface-dim); border-radius: 14px; padding: 9px 12px; font-size: 12px; color: var(--m3-ink); display: flex; align-items: flex-start; gap: 8px;">
-          <span style="color: var(--m3-teal); font-weight: 800;">◈</span>
+          <span style="color: var(--m3-teal); display: inline-flex; margin-top: 1px;">${icon('insights', 14)}</span>
           <span>${escapeHtml(insight)}</span>
         </div>
       </div>
@@ -375,9 +406,14 @@ export function bindAndDrawHorizonCanvas(
       ctx.beginPath();
       ctx.arc(px, py, 4.2, 0, Math.PI * 2);
       ctx.fill();
-      ctx.font = '800 11px -apple-system, BlinkMacSystemFont, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText('★', px, Math.max(11, py - 7));
+      const dy = Math.max(10, py - 9);
+      ctx.beginPath();
+      ctx.moveTo(px, dy - 3.5);
+      ctx.lineTo(px + 3.5, dy);
+      ctx.lineTo(px, dy + 3.5);
+      ctx.lineTo(px - 3.5, dy);
+      ctx.closePath();
+      ctx.fill();
     }
 
     // 6. X-axis date ticks
