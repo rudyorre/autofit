@@ -1,7 +1,21 @@
 import type { BootstrapPayload } from '../api/types';
 import { buildSparklineSVG } from '../components/CapsuleChart';
+import { icon } from '../components/Icons';
 
-export function renderFitnessViewHTML(data: BootstrapPayload, liftQuery: string): string {
+export type LiftPeriodKey = '3m' | 'ytd' | '1y' | 'all';
+
+const LIFT_PERIODS: Array<{ key: LiftPeriodKey; label: string }> = [
+  { key: '3m', label: '3M' },
+  { key: 'ytd', label: 'YTD' },
+  { key: '1y', label: '1Y' },
+  { key: 'all', label: 'All' },
+];
+
+export function renderFitnessViewHTML(
+  data: BootstrapPayload,
+  liftQuery: string,
+  liftPeriod: LiftPeriodKey = 'all'
+): string {
   const q = liftQuery.trim().toLowerCase();
   const filteredLifts = (data.key_lifts || []).filter(
     (item) =>
@@ -11,6 +25,7 @@ export function renderFitnessViewHTML(data: BootstrapPayload, liftQuery: string)
       item.equipment.toLowerCase().includes(q)
   );
 
+  const showCardio = !!data.overview?.preferences?.feature_flags?.pillar_cardio;
   const latestRun = data.recent_runs?.[0];
   const z2Pace = latestRun?.zone2_pace_sec_per_mi
     ? `${Math.floor(latestRun.zone2_pace_sec_per_mi / 60)}:${String(Math.round(latestRun.zone2_pace_sec_per_mi % 60)).padStart(2, '0')}/mi`
@@ -26,21 +41,27 @@ export function renderFitnessViewHTML(data: BootstrapPayload, liftQuery: string)
         <div class="m3-seam-top" style="padding: 16px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;">
           <div>
             <div style="font-size: 11px; font-weight: 800; color: var(--m3-teal); letter-spacing: 0.04em;">
-              SQLITE STRENGTH PROGRESSION • ${data.key_lifts?.length || 0} TRACKED LIFTS
+              STRENGTH PROGRESSION • ${data.key_lifts?.length || 0} TRACKED LIFTS
             </div>
             <div style="font-size: 16px; font-weight: 800; margin-top: 1px;">
-              2022–2026 Key Lifts Leaderboard
+              Key Lifts
             </div>
           </div>
 
           <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+            <div class="m3-seg" role="group" aria-label="Leaderboard Timeframe">
+              ${LIFT_PERIODS.map(
+                (p) =>
+                  `<button type="button" data-lift-period="${p.key}" data-on="${liftPeriod === p.key ? 'true' : 'false'}">${p.label}</button>`
+              ).join('')}
+            </div>
             <input
               id="input-filter-lifts"
               type="search"
               value="${esc(liftQuery)}"
               placeholder="Filter muscle or lift…"
               class="m3-input"
-              style="width: 185px; padding: 6px 12px; font-size: 12px;"
+              style="width: 170px; padding: 6px 12px; font-size: 12px;"
               aria-label="Filter tracked lifts"
             />
             <button type="button" id="btn-fitness-go-lift" data-switch-tab="lift" class="m3-btn-fill">+ Log Workout</button>
@@ -50,8 +71,23 @@ export function renderFitnessViewHTML(data: BootstrapPayload, liftQuery: string)
         <div class="m3-seam-bot" style="padding: 8px 12px 12px 12px; display: flex; flex-direction: column; gap: 6px;">
           ${filteredLifts
             .slice(0, 24)
-            .map(
-              (item) => `
+            .map((item) => {
+              const pStat = item.period_stats?.find((s) => s.key === liftPeriod);
+              const pctLabel = pStat
+                ? pStat.has_data
+                  ? `${pStat.pct_text} ${pStat.label}`
+                  : `— ${pStat.label}`
+                : `${item.pct_gain >= 0 ? '+' : ''}${item.pct_gain}% All Time`;
+              const pctColor = pStat
+                ? !pStat.has_data || pStat.neutral
+                  ? 'var(--m3-ink-2)'
+                  : pStat.positive
+                    ? 'var(--m3-teal)'
+                    : 'var(--m3-coral)'
+                : item.pct_gain >= 0
+                  ? 'var(--m3-teal)'
+                  : 'var(--m3-coral)';
+              return `
               <div
                 class="clickable-tile"
                 data-open-metric="${esc(item.metric_key)}"
@@ -65,34 +101,37 @@ export function renderFitnessViewHTML(data: BootstrapPayload, liftQuery: string)
                     </span>
                   </div>
                   <div class="tabular" style="font-size: 12px; color: var(--m3-ink-2); margin-top: 2px;">
-                    ${esc(item.narrative)} (${item.sessions} sessions)
+                    ${esc(item.narrative)}
                   </div>
                 </div>
 
                 <div style="display: flex; align-items: center; gap: 12px; flex-shrink: 0;">
                   ${buildSparklineSVG(item.sparkline || [], 'var(--m3-teal)', 74, 24)}
-                  <div style="text-align: right; min-width: 78px;">
+                  <div style="text-align: right; min-width: 86px;">
                     <div class="tabular" style="font-size: 15px; font-weight: 800;">
                       ${item.current_val.toFixed(item.current_val % 1 === 0 ? 0 : 1)} ${esc(item.unit)}
                     </div>
-                    <div class="tabular" style="font-size: 11px; font-weight: 700; color: ${item.pct_gain >= 0 ? 'var(--m3-teal)' : 'var(--m3-coral)'};">
-                      ${item.pct_gain >= 0 ? '+' : ''}${item.pct_gain}% vs '22
+                    <div class="tabular" style="font-size: 11px; font-weight: 700; color: ${pctColor};">
+                      ${esc(pctLabel)}
                     </div>
                   </div>
                 </div>
               </div>
-            `
-            )
+            `;
+            })
             .join('')}
         </div>
       </section>
 
+      ${
+        showCardio
+          ? `
       <!-- Garmin .FIT Running Analytics: VDOT + Zone 2 Efficiency Pair -->
       <div class="m3-pair">
         <div class="m3-pair-l clickable-tile" data-open-metric="vo2" style="display: flex; flex-direction: column; gap: 6px;">
           <div style="display: flex; align-items: center; justify-content: space-between;">
             <span style="font-size: 13px; font-weight: 700;">Running VDOT (VO2)</span>
-            <span style="font-size: 11px; color: var(--m3-amber); font-weight: 700;">4y ›</span>
+            <span style="font-size: 11px; color: var(--m3-amber); font-weight: 700; display: inline-flex; align-items: center; gap: 2px;">History ${icon('chevron_right', 13)}</span>
           </div>
           <div class="tabular" style="font-size: 26px; font-weight: 800;">
             ${latestRun ? latestRun.vdot_open.toFixed(1) : '49.4'} <span style="font-size: 12px; font-weight: 600; color: var(--m3-ink-2);">mL/kg</span>
@@ -122,7 +161,7 @@ export function renderFitnessViewHTML(data: BootstrapPayload, liftQuery: string)
       <section class="m3-seam">
         <div class="m3-seam-top" style="padding: 15px 16px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;">
           <div>
-            <div style="font-size: 11px; font-weight: 800; color: var(--m3-amber);">MUKTIHARI/FIT BINARY TELEMETRY</div>
+            <div style="font-size: 11px; font-weight: 800; color: var(--m3-amber);">GARMIN .FIT ACTIVITY TELEMETRY</div>
             <div style="font-size: 15px; font-weight: 800;">
               ${esc(latestRun?.title || 'Garmin Tempo Run (.FIT)')}
               <span class="tabular" style="font-size: 12px; font-weight: 600; color: var(--m3-ink-2);">
@@ -173,6 +212,9 @@ export function renderFitnessViewHTML(data: BootstrapPayload, liftQuery: string)
           </div>
         </div>
       </section>
+      `
+          : ''
+      }
     </div>
   `;
 }
@@ -188,7 +230,10 @@ function formatEquipLabel(eq: string): string {
     case 'sled':
       return 'Leg Press Sled';
     case 'cable':
+    case 'cable_stack':
       return 'Cable Stack';
+    case 'bodyweight':
+      return 'Bodyweight';
     case 'machine':
       return 'Machine';
     default:

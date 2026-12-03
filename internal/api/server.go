@@ -51,6 +51,10 @@ func NewServer(cfg config.Config, repo store.Repository) *Server {
 }
 
 func (s *Server) Router() http.Handler {
+	return s.RouterForUIMode(s.cfg.UIMode)
+}
+
+func (s *Server) RouterForUIMode(uiMode string) http.Handler {
 	r := chi.NewRouter()
 	r.Use(middleware.Recoverer)
 	r.Use(middleware.Compress(5))
@@ -67,8 +71,14 @@ func (s *Server) Router() http.Handler {
 	r.Get("/api/v1/bootstrap", s.handleBootstrap)
 	r.Get("/api/v1/trends", s.handleTrends)
 	r.Get("/api/v1/trends/catalog", s.handleTrendsCatalog)
+	r.Put("/api/v1/preferences", s.handleUpdatePreferences)
+	r.Put("/api/v1/phases/active", s.handleUpdateActivePhase)
+	r.Post("/api/v1/checkins", s.handleLogCheckin)
 
+	r.Post("/api/v1/exercises", s.handleCreateExercise)
+	r.Put("/api/v1/program", s.handleSaveProgram)
 	r.Post("/api/v1/workouts", s.handleLogWorkout)
+	r.Delete("/api/v1/workouts/{id}", s.handleDeleteWorkout)
 	r.Post("/api/v1/workouts/sync", s.handleSyncWorkoutsBatch)
 	r.Post("/api/v1/body", s.handleLogBody)
 	r.Post("/api/v1/calibrations", s.handleSaveCalibration)
@@ -88,7 +98,7 @@ func (s *Server) Router() http.Handler {
 	// Embedded SPA + Offline PWA static asset server
 	distFS, err := ui.DistFS()
 	if err == nil {
-		r.NotFound(spaHandler(distFS))
+		r.NotFound(spaHandler(distFS, uiMode))
 	}
 	return r
 }
@@ -118,20 +128,24 @@ type DayCardDTO struct {
 }
 
 type EnrichedLiftItemDTO struct {
-	ExerciseID       string     `json:"exercise_id"`
-	Slug             string     `json:"slug"`
-	Name             string     `json:"name"`
-	PrimaryMuscle    string     `json:"primary_muscle"`
-	Equipment        string     `json:"equipment"`
-	TareLb           float64    `json:"tare_lb"`
-	LoadMode         string     `json:"load_mode"`
-	TargetSets       int        `json:"target_sets"`
-	TargetReps       int        `json:"target_reps"`
-	Scheme           string     `json:"scheme"`
-	LastDisplayLb    float64    `json:"last_display_lb"`
-	LastTotalLb      float64    `json:"last_total_lb"`
-	Subtitle         string     `json:"subtitle"`
-	Sparkline        []*float64 `json:"sparkline"`
+	ExerciseID       string                         `json:"exercise_id"`
+	Slug             string                         `json:"slug"`
+	Name             string                         `json:"name"`
+	PrimaryMuscle    string                         `json:"primary_muscle"`
+	Equipment        string                         `json:"equipment"`
+	TareLb           float64                        `json:"tare_lb"`
+	LoadMode         string                         `json:"load_mode"`
+	DefaultEquipKey  string                         `json:"default_equip_key"`
+	TargetSets       int                            `json:"target_sets"`
+	TargetReps       int                            `json:"target_reps"`
+	Scheme           string                         `json:"scheme"`
+	LastDisplayLb    float64                        `json:"last_display_lb"`
+	LastTotalLb      float64                        `json:"last_total_lb"`
+	LastDate         string                         `json:"last_date,omitempty"`
+	RecencyScore     float64                        `json:"recency_score"`
+	Subtitle         string                         `json:"subtitle"`
+	Sparkline        []*float64                     `json:"sparkline"`
+	EquipmentHistory map[string]EquipmentHistoryDTO `json:"equipment_history,omitempty"`
 }
 
 type SplitDTO struct {
@@ -143,19 +157,20 @@ type SplitDTO struct {
 }
 
 type KeyLiftSummaryDTO struct {
-	Slug          string     `json:"slug"`
-	MetricKey     string     `json:"metric_key"`
-	Name          string     `json:"name"`
-	PrimaryMuscle string     `json:"primary_muscle"`
-	Equipment     string     `json:"equipment"`
-	Unit          string     `json:"unit"`
-	FirstVal      float64    `json:"first_val"`
-	CurrentVal    float64    `json:"current_val"`
-	PeakVal       float64    `json:"peak_val"`
-	PctGain       int        `json:"pct_gain"`
-	Sessions      int        `json:"sessions"`
-	Narrative     string     `json:"narrative"`
-	Sparkline     []*float64 `json:"sparkline"`
+	Slug          string                 `json:"slug"`
+	MetricKey     string                 `json:"metric_key"`
+	Name          string                 `json:"name"`
+	PrimaryMuscle string                 `json:"primary_muscle"`
+	Equipment     string                 `json:"equipment"`
+	Unit          string                 `json:"unit"`
+	FirstVal      float64                `json:"first_val"`
+	CurrentVal    float64                `json:"current_val"`
+	PeakVal       float64                `json:"peak_val"`
+	PctGain       int                    `json:"pct_gain"`
+	Sessions      int                    `json:"sessions"`
+	Narrative     string                 `json:"narrative"`
+	Sparkline     []*float64             `json:"sparkline"`
+	PeriodStats   []analytics.PeriodStat `json:"period_stats,omitempty"`
 }
 
 func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
@@ -303,6 +318,80 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// Wall-clock local today (client may pass ?today=YYYY-MM-DD so local timezone is exact)
+	todayStr := strings.TrimSpace(r.URL.Query().Get("today"))
+	todayDT, todayErr := time.Parse("2006-01-02", todayStr)
+	if todayErr != nil {
+		todayDT = time.Now().UTC()
+		todayStr = todayDT.Format("2006-01-02")
+	}
+
+	buildEnrichedItem := func(ex store.Exercise, targetSets, targetReps int) EnrichedLiftItemDTO {
+		if targetSets <= 0 {
+			targetSets = ex.DefaultSets
+			if targetSets <= 0 {
+				targetSets = 4
+			}
+		}
+		if targetReps <= 0 {
+			targetReps = ex.DefaultReps
+			if targetReps <= 0 {
+				targetReps = 10
+			}
+		}
+		hist := setsByEx[ex.ID]
+		eqHist, activeEqKey := buildEquipmentHistory(ex, hist)
+		activeEq := eqHist[activeEqKey]
+
+		dispLb := activeEq.LastDisplayLb
+		totLb := activeEq.LastTotalLb
+		equip := activeEq.Equipment
+		tare := activeEq.TareLb
+		loadMode := activeEq.LoadMode
+		lastDate := activeEq.LastDate
+		sub := fmt.Sprintf("No logs yet • %s", equipKeyLabel(equip, tare))
+
+		if len(hist) > 0 && activeEq.Sessions > 0 {
+			// Find earliest sample matching activeEqKey for honest delta
+			var firstMatch *store.WorkoutSetWithDate
+			for i := range hist {
+				if canonicalEquipKey(hist[i].Equipment, hist[i].TareLb) == activeEqKey {
+					firstMatch = &hist[i]
+					break
+				}
+			}
+			firstDisp := dispLb
+			firstDate := lastDate
+			if firstMatch != nil {
+				firstDisp = displayLbForSet(ex, firstMatch.WorkoutSet)
+				firstDate = firstMatch.LocalDate
+			}
+			delta := math.Round((dispLb-firstDisp)*10) / 10
+			sub = formatLiftSubtitle(ex, equip, loadMode, tare, dispLb, totLb, delta, firstDate)
+		}
+
+		return EnrichedLiftItemDTO{
+			ExerciseID:       ex.ID,
+			Slug:             ex.Slug,
+			Name:             ex.Name,
+			PrimaryMuscle:    ex.PrimaryMuscle,
+			Equipment:        equip,
+			TareLb:           tare,
+			LoadMode:         loadMode,
+			DefaultEquipKey:  activeEqKey,
+			TargetSets:       targetSets,
+			TargetReps:       targetReps,
+			Scheme:           fmt.Sprintf("%d × %d", targetSets, targetReps),
+			LastDisplayLb:    dispLb,
+			LastTotalLb:      totLb,
+			LastDate:         lastDate,
+			RecencyScore:     computeRecencyScore(hist, todayDT),
+			Subtitle:         sub,
+			Sparkline:        buildMiniSparkline(ex, hist, anchor),
+			EquipmentHistory: eqHist,
+		}
+	}
+
 	splitsRaw, _ := s.repo.ListSplitTemplates(ctx, userID)
 	var splitsOut []SplitDTO
 	for _, sp := range splitsRaw {
@@ -312,46 +401,31 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 			if !ok {
 				continue
 			}
-			hist := setsByEx[ex.ID]
-			dispLb := defaultDisplayWeight(ex)
-			totLb := dispLb
-			equip := ex.DefaultEquipment
-			tare := ex.DefaultTareLb
-			sub := fmt.Sprintf("Default %s • Tap 1-Tap Log", ex.DefaultEquipment)
-
-			if len(hist) > 0 {
-				last := hist[len(hist)-1]
-				first := hist[0]
-				dispLb = displayLbForSet(ex, last.WorkoutSet)
-				totLb = last.TotalWeightLb
-				equip = last.Equipment
-				tare = last.TareLb
-				firstDisp := displayLbForSet(ex, first.WorkoutSet)
-				delta := math.Round((dispLb-firstDisp)*10) / 10
-				sub = formatLiftSubtitle(ex, equip, tare, dispLb, totLb, delta, first.LocalDate)
-			}
-
-			itemsOut = append(itemsOut, EnrichedLiftItemDTO{
-				ExerciseID:    ex.ID,
-				Slug:          ex.Slug,
-				Name:          ex.Name,
-				PrimaryMuscle: ex.PrimaryMuscle,
-				Equipment:     equip,
-				TareLb:        tare,
-				LoadMode:      ex.LoadMode,
-				TargetSets:    it.TargetSets,
-				TargetReps:    it.TargetReps,
-				Scheme:        fmt.Sprintf("%d × %d", it.TargetSets, it.TargetReps),
-				LastDisplayLb: dispLb,
-				LastTotalLb:   totLb,
-				Subtitle:      sub,
-				Sparkline:     buildMiniSparkline(ex, hist, anchor),
-			})
+			itemsOut = append(itemsOut, buildEnrichedItem(ex, it.TargetSets, it.TargetReps))
 		}
 		splitsOut = append(splitsOut, SplitDTO{
 			ID: sp.ID, Slug: sp.Slug, Title: sp.Title, Focus: sp.Focus, Items: itemsOut,
 		})
 	}
+
+	// Enriched catalog of ALL exercises sorted by recency-weighted frequency (2025-2026 lifts surface first!)
+	catalogLifts := make([]EnrichedLiftItemDTO, 0, len(exs))
+	for _, ex := range exs {
+		catalogLifts = append(catalogLifts, buildEnrichedItem(ex, ex.DefaultSets, ex.DefaultReps))
+	}
+	sort.Slice(catalogLifts, func(i, j int) bool {
+		if catalogLifts[i].RecencyScore != catalogLifts[j].RecencyScore {
+			return catalogLifts[i].RecencyScore > catalogLifts[j].RecencyScore
+		}
+		return catalogLifts[i].Name < catalogLifts[j].Name
+	})
+
+	programOverview := s.buildProgramOverview(ctx, userID, exByID, allSets, todayDT)
+	activeDateForLift := selectedDate
+	if strings.TrimSpace(r.URL.Query().Get("date")) == "" {
+		activeDateForLift = todayStr
+	}
+	activeWorkout, _ := s.repo.GetWorkoutByDate(ctx, userID, activeDateForLift)
 
 	keyLifts := buildKeyLiftsLeaderboard(exs, setsByEx, anchor)
 	totalWorkouts, _ := s.repo.CountWorkouts(ctx, userID)
@@ -424,11 +498,13 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 	}
 
 	catalog, _ := s.engine.BuildMetricCatalog(ctx, userID, anchor)
+	overview, _ := s.engine.BuildPillarDashboard(ctx, userID, selDT)
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"anchor_date":     anchor.Format("2006-01-02"),
 		"selected_date":   selectedDate,
 		"selected_index":  selectedIdx,
+		"overview":        overview,
 		"week_strip":      weekStrip,
 		"intraday": map[string]any{
 			"hourly_steps": hourlyStepsArr,
@@ -437,7 +513,11 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 		},
 		"sleep":            selectedSleep,
 		"exercises":        exs,
+		"catalog_lifts":    catalogLifts,
 		"splits":           splitsOut,
+		"program_overview": programOverview,
+		"active_workout":   activeWorkout,
+		"today_date":       todayStr,
 		"key_lifts":        keyLifts,
 		"total_workouts":   totalWorkouts,
 		"recent_workouts":  recentWorkouts,
@@ -505,12 +585,78 @@ func (s *Server) handleTrendsCatalog(w http.ResponseWriter, r *http.Request) {
 }
 
 type logWorkoutReq struct {
-	ID        string             `json:"id"`
-	LocalDate string             `json:"local_date"`
-	SplitID   string             `json:"split_id"`
-	Title     string             `json:"title"`
-	Notes     string             `json:"notes"`
-	Sets      []store.WorkoutSet `json:"sets"`
+	ID           string             `json:"id"`
+	LocalDate    string             `json:"local_date"`
+	SplitID      string             `json:"split_id"`
+	ProgramDayID string             `json:"program_day_id"`
+	Status       string             `json:"status"`
+	EndedAt      string             `json:"ended_at"`
+	Title        string             `json:"title"`
+	Notes        string             `json:"notes"`
+	Sets         []store.WorkoutSet `json:"sets"`
+}
+
+func (s *Server) handleCreateExercise(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	userID := auth.UserIDFromContext(ctx)
+
+	var req struct {
+		Name             string  `json:"name"`
+		PrimaryMuscle    string  `json:"primary_muscle"`
+		DefaultEquipment string  `json:"default_equipment"`
+		DefaultTareLb    float64 `json:"default_tare_lb"`
+		LoadMode         string  `json:"load_mode"`
+		DefaultSets      int     `json:"default_sets"`
+		DefaultReps      int     `json:"default_reps"`
+		SplitID          string  `json:"split_id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid json: " + err.Error()})
+		return
+	}
+	if strings.TrimSpace(req.Name) == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "exercise name is required"})
+		return
+	}
+
+	created, err := s.repo.CreateExercise(ctx, &store.Exercise{
+		UserID:           userID,
+		Name:             req.Name,
+		PrimaryMuscle:    req.PrimaryMuscle,
+		DefaultEquipment: req.DefaultEquipment,
+		DefaultTareLb:    req.DefaultTareLb,
+		LoadMode:         req.LoadMode,
+		DefaultSets:      req.DefaultSets,
+		DefaultReps:      req.DefaultReps,
+	}, req.SplitID)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"exercise": created})
+}
+
+func formatSimpleEquip(eq string) string {
+	switch eq {
+	case "olympic_bar":
+		return "45 lb Barbell"
+	case "smith":
+		return "Smith Machine"
+	case "dumbbell_pair":
+		return "Dumbbells"
+	case "dumbbell_single":
+		return "Single Dumbbell"
+	case "sled":
+		return "Leg Press Sled"
+	case "cable", "cable_stack":
+		return "Cable"
+	case "bodyweight":
+		return "Bodyweight"
+	case "machine":
+		return "Machine"
+	default:
+		return eq
+	}
 }
 
 func (s *Server) handleLogWorkout(w http.ResponseWriter, r *http.Request) {
@@ -575,23 +721,32 @@ func (s *Server) saveSingleWorkout(ctx context.Context, userID string, req logWo
 		}
 	}
 
+	status := strings.TrimSpace(req.Status)
+	if status == "" {
+		status = "completed"
+	}
 	wk := &store.Workout{
-		ID:        req.ID,
-		UserID:    userID,
-		StartedAt: now,
-		LocalDate: localDate,
-		SplitID:   req.SplitID,
-		Title:     title,
-		Source:    "autofit_pwa",
-		Notes:     req.Notes,
-		Sets:      req.Sets,
+		ID:           req.ID,
+		UserID:       userID,
+		StartedAt:    now,
+		LocalDate:    localDate,
+		SplitID:      req.SplitID,
+		ProgramDayID: req.ProgramDayID,
+		Status:       status,
+		EndedAt:      req.EndedAt,
+		Title:        title,
+		Source:       "autofit_pwa",
+		Notes:        req.Notes,
+		Sets:         req.Sets,
 	}
 	if err := s.repo.UpsertWorkout(ctx, wk); err != nil {
 		return nil, err
 	}
-	if dpID, err := s.ghSvc.PushWorkoutIfEnabled(ctx, userID, wk); err == nil && dpID != "" {
-		wk.GoogleHealthDatapointID = dpID
-		_ = s.repo.UpsertWorkout(ctx, wk)
+	if wk.Status != "in_progress" {
+		if dpID, err := s.ghSvc.PushWorkoutIfEnabled(ctx, userID, wk); err == nil && dpID != "" {
+			wk.GoogleHealthDatapointID = dpID
+			_ = s.repo.UpsertWorkout(ctx, wk)
+		}
 	}
 	return wk, nil
 }
@@ -958,12 +1113,36 @@ func (s *Server) handleTriggerSync(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, res)
 }
 
-func spaHandler(distFS fs.FS) http.HandlerFunc {
+func spaHandler(distFS fs.FS, uiMode string) http.HandlerFunc {
 	fileServer := http.FileServer(http.FS(distFS))
+	forcedMode := strings.ToLower(strings.TrimSpace(uiMode))
+	if forcedMode != "desktop" && forcedMode != "mobile" {
+		forcedMode = ""
+	}
+	serveIndex := func(w http.ResponseWriter) {
+		idxBytes, err := fs.ReadFile(distFS, "index.html")
+		if err != nil {
+			http.NotFound(w, &http.Request{})
+			return
+		}
+		if forcedMode != "" {
+			html := string(idxBytes)
+			if strings.Contains(html, `data-viewport="auto"`) {
+				html = strings.Replace(html, `data-viewport="auto"`, `data-viewport="`+forcedMode+`" data-forced-viewport="`+forcedMode+`"`, 1)
+			} else if strings.Contains(html, `data-viewport="desktop"`) {
+				html = strings.Replace(html, `data-viewport="desktop"`, `data-viewport="`+forcedMode+`" data-forced-viewport="`+forcedMode+`"`, 1)
+			}
+			idxBytes = []byte(html)
+		}
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write(idxBytes)
+	}
 	return func(w http.ResponseWriter, r *http.Request) {
 		clean := strings.TrimPrefix(path.Clean(r.URL.Path), "/")
-		if clean == "" {
-			clean = "index.html"
+		if clean == "" || clean == "index.html" {
+			serveIndex(w)
+			return
 		}
 		if clean == "manifest.webmanifest" {
 			w.Header().Set("Content-Type", "application/manifest+json")
@@ -983,13 +1162,7 @@ func spaHandler(distFS fs.FS) http.HandlerFunc {
 			return
 		}
 		// SPA fallback to index.html
-		idxBytes, err := fs.ReadFile(distFS, "index.html")
-		if err != nil {
-			http.NotFound(w, r)
-			return
-		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = w.Write(idxBytes)
+		serveIndex(w)
 	}
 }
 
@@ -1014,44 +1187,78 @@ func defaultDisplayWeight(ex store.Exercise) float64 {
 }
 
 func displayLbForSet(ex store.Exercise, st store.WorkoutSet) float64 {
-	if ex.LoadMode == "per_hand" && st.PerSideOrHandLb > 0 {
+	// Always honor the logged set's own load_mode/equipment first (prevents 2x corruption when switching barbell <-> dumbbell!)
+	if st.LoadMode == "per_hand" || st.Equipment == "dumbbell_pair" {
+		if st.PerSideOrHandLb > 0 {
+			return st.PerSideOrHandLb
+		}
+		if st.TotalWeightLb > 0 {
+			return math.Round((st.TotalWeightLb/2.0)*10) / 10
+		}
+	}
+	if st.LoadMode == "" && ex.LoadMode == "per_hand" && st.PerSideOrHandLb > 0 {
 		return st.PerSideOrHandLb
 	}
 	return st.TotalWeightLb
 }
 
-func formatLiftSubtitle(ex store.Exercise, equip string, tare, dispLb, totLb, delta float64, firstDate string) string {
-	yr := "'22"
+func formatLiftSubtitle(ex store.Exercise, equip, loadMode string, tare, dispLb, totLb, delta float64, firstDate string) string {
+	sinceLbl := "all time"
 	if len(firstDate) >= 4 {
-		yr = "'" + firstDate[2:4]
+		sinceLbl = "since '" + firstDate[2:4]
 	}
 	sign := "+"
 	if delta < 0 {
 		sign = ""
 	}
+	deltaPart := ""
+	if delta != 0 {
+		unit := "lb"
+		if loadMode == "per_hand" || equip == "dumbbell_pair" {
+			unit = "lb/hand"
+		}
+		deltaPart = fmt.Sprintf(" • %s%g %s %s", sign, delta, unit, sinceLbl)
+	}
 	switch equip {
 	case "olympic_bar":
-		perSide := math.Max(0, (totLb-45)/2)
-		return fmt.Sprintf("45 lb bar + %g/side • %s%g lb since %s", perSide, sign, delta, yr)
-	case "smith":
-		perSide := math.Max(0, (totLb-tare)/2)
-		return fmt.Sprintf("%g lb Smith + %g/side • %s%g lb since %s", tare, perSide, sign, delta, yr)
-	case "sled":
-		perSide := math.Max(0, (totLb-tare)/2)
-		return fmt.Sprintf("%g lb sled + %g/side • %s%g lb since %s", tare, perSide, sign, delta, yr)
-	default:
-		if ex.LoadMode == "per_hand" {
-			return fmt.Sprintf("Auto-doubled (%g lb total) • %s%g lb/hand since %s", totLb, sign, delta, yr)
+		if tare > 0 {
+			perSide := math.Max(0, (totLb-tare)/2)
+			return fmt.Sprintf("%g lb bar + %g/side%s", tare, perSide, deltaPart)
 		}
-		return fmt.Sprintf("%g lb stack • %s%g lb since %s", totLb, sign, delta, yr)
+		return fmt.Sprintf("Fixed / EZ bar (%g lb)%s", totLb, deltaPart)
+	case "smith":
+		if tare > 0 {
+			perSide := math.Max(0, (totLb-tare)/2)
+			return fmt.Sprintf("%g lb Smith + %g/side%s", tare, perSide, deltaPart)
+		}
+		return fmt.Sprintf("Smith machine (%g lb)%s", totLb, deltaPart)
+	case "sled":
+		if tare > 0 {
+			perSide := math.Max(0, (totLb-tare)/2)
+			return fmt.Sprintf("%g lb sled + %g/side%s", tare, perSide, deltaPart)
+		}
+		return fmt.Sprintf("Leg press sled (%g lb)%s", totLb, deltaPart)
+	default:
+		if loadMode == "per_hand" || equip == "dumbbell_pair" {
+			return fmt.Sprintf("Dumbbells (%g lb total)%s", totLb, deltaPart)
+		}
+		if equip == "bodyweight" {
+			return fmt.Sprintf("Bodyweight (%g lb)%s", totLb, deltaPart)
+		}
+		return fmt.Sprintf("%s (%g lb)%s", formatSimpleEquip(equip), totLb, deltaPart)
 	}
 }
 
 func buildMiniSparkline(ex store.Exercise, hist []store.WorkoutSetWithDate, anchor time.Time) []*float64 {
 	const slots = 10
-	start := time.Date(2022, 2, 1, 0, 0, 0, 0, time.UTC)
-	if anchor.Before(start.AddDate(0, 6, 0)) {
-		anchor = time.Now().UTC()
+	start := anchor.AddDate(-1, 0, 0)
+	if len(hist) > 0 {
+		if dt, err := time.Parse("2006-01-02", hist[0].LocalDate); err == nil {
+			start = dt
+		}
+	}
+	if !anchor.After(start) {
+		anchor = start.AddDate(0, 1, 0)
 	}
 	totalSpan := anchor.Sub(start)
 	step := totalSpan / slots
@@ -1094,31 +1301,41 @@ func buildKeyLiftsLeaderboard(exs []store.Exercise, setsByEx map[string][]store.
 		if len(hist) == 0 {
 			continue
 		}
-		// Count unique workout dates
-		seenDates := map[string]bool{}
+		// Group best working weight per workout date for clean period returns
+		byDate := map[string]float64{}
+		var dateKeys []string
 		firstVal := displayLbForSet(ex, hist[0].WorkoutSet)
 		curVal := displayLbForSet(ex, hist[len(hist)-1].WorkoutSet)
 		peakVal := firstVal
 		for _, h := range hist {
-			seenDates[h.LocalDate] = true
 			v := displayLbForSet(ex, h.WorkoutSet)
+			if cur, ok := byDate[h.LocalDate]; !ok {
+				byDate[h.LocalDate] = v
+				dateKeys = append(dateKeys, h.LocalDate)
+			} else if v > cur {
+				byDate[h.LocalDate] = v
+			}
 			if v > peakVal {
 				peakVal = v
 			}
 		}
+		sort.Strings(dateKeys)
+		timedPts := make([]analytics.TimedValue, 0, len(dateKeys))
+		for _, ds := range dateKeys {
+			if dt, err := time.Parse("2006-01-02", ds); err == nil {
+				timedPts = append(timedPts, analytics.TimedValue{Date: dt, Value: byDate[ds]})
+			}
+		}
+
 		unit := "lb"
 		if ex.LoadMode == "per_hand" {
 			unit = "lb/hand"
 		}
 		pct := 0
 		if firstVal > 0 {
-			pct = int(math.Round(((peakVal - firstVal) / firstVal) * 100))
+			pct = int(math.Round(((curVal - firstVal) / firstVal) * 100))
 		}
-		yrStart := "'22"
-		if len(hist[0].LocalDate) >= 4 {
-			yrStart = "'" + hist[0].LocalDate[2:4]
-		}
-		narrative := fmt.Sprintf("%g %s (%s) → %d sessions → %g %s PR", firstVal, unit, yrStart, len(seenDates), peakVal, unit)
+		narrative := fmt.Sprintf("PR %g %s • %d sessions", peakVal, unit, len(dateKeys))
 		out = append(out, KeyLiftSummaryDTO{
 			Slug:          ex.Slug,
 			MetricKey:     "lift:" + ex.Slug,
@@ -1130,9 +1347,10 @@ func buildKeyLiftsLeaderboard(exs []store.Exercise, setsByEx map[string][]store.
 			CurrentVal:    curVal,
 			PeakVal:       peakVal,
 			PctGain:       pct,
-			Sessions:      len(seenDates),
+			Sessions:      len(dateKeys),
 			Narrative:     narrative,
 			Sparkline:     buildMiniSparkline(ex, hist, anchor),
+			PeriodStats:   analytics.ComputePeriodStats(timedPts, unit, false, anchor),
 		})
 	}
 	sort.Slice(out, func(i, j int) bool {

@@ -130,7 +130,7 @@ export function renderHealthViewHTML(data: BootstrapPayload): string {
             ${body?.lean_mass_lb ? body.lean_mass_lb.toFixed(1) : '148.1'} lb
           </div>
           <div class="tabular" style="font-size: 11px; color: var(--m3-teal); font-weight: 700;">
-            ${body && body.lean_delta_lb >= 0 ? '+' : ''}${body ? body.lean_delta_lb.toFixed(1) : '+4.2'} lb lean mass since 2022
+            ${body && body.lean_delta_lb >= 0 ? '+' : ''}${body ? body.lean_delta_lb.toFixed(1) : '+4.2'} lb lean mass all time
           </div>
         </div>
       </div>

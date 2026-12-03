@@ -9,6 +9,8 @@ import (
 
 type Config struct {
 	Addr              string
+	MobileAddr        string
+	UIMode            string
 	DBPath            string
 	Timezone          string
 	OwnerSecret       string
@@ -30,6 +32,8 @@ type Config struct {
 func Load() Config {
 	return Config{
 		Addr:              envOr("AUTOFIT_ADDR", ":8080"),
+		MobileAddr:        strings.TrimSpace(os.Getenv("AUTOFIT_MOBILE_ADDR")),
+		UIMode:            envOr("AUTOFIT_UI_MODE", "auto"),
 		DBPath:            envOr("AUTOFIT_DB_PATH", "./data/local/autofit.db"),
 		Timezone:          envOr("AUTOFIT_TIMEZONE", "America/Los_Angeles"),
 		OwnerSecret:       strings.TrimSpace(os.Getenv("AUTOFIT_OWNER_SECRET")),
