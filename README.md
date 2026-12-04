@@ -2,7 +2,7 @@
   <br />
   <img src="web/public/icon.svg" width="84" height="84" alt="Autofit" />
   <h1>Autofit</h1>
-  <p><em>An opinionated, self-hosted personal fitness function.</em></p>
+  <p><em>An opinionated, self-hosted tracker for strength, health, and daily habits — unified into one evolving score.</em></p>
   <p>
     <img src="https://img.shields.io/badge/version-v0.1.0-0b7f6b?style=flat-square" alt="v0.1.0" />
     <img src="https://img.shields.io/badge/go-single_binary-1f2937?style=flat-square" alt="Go single binary" />
@@ -13,7 +13,7 @@
 
 <br />
 
-Like an objective function in machine learning, **Autofit** treats "fitness" as an evolving composite across life — strength, cardio, sleep, body composition, mobility, and daily habits — computed transparently on demand from raw logs you own.
+**Autofit** goes beyond workout logging, bringing strength, cardio, sleep, body composition, mobility, and daily habits into an evolving composite score computed on demand from raw data you own.
 
 ---
 

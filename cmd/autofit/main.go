@@ -273,7 +273,7 @@ func runBackup(cfg config.Config, args []string) error {
 }
 
 func printUsage() {
-	fmt.Fprintf(os.Stderr, `Autofit %s — An opinionated, self-hosted personal fitness function
+	fmt.Fprintf(os.Stderr, `Autofit %s — An opinionated, self-hosted tracker for strength, health, and daily habits
 
 Usage:
   autofit serve [-addr :8080] [-mobile-addr :8082] [-ui-mode auto|desktop|mobile] [-db ./data/local/autofit.db]
