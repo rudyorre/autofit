@@ -28,6 +28,7 @@ import (
 	"github.com/rudyorre/autofit/internal/store"
 	"github.com/rudyorre/autofit/internal/store/sqlite"
 	"github.com/rudyorre/autofit/internal/ui"
+	"github.com/rudyorre/autofit/internal/version"
 )
 
 type Server struct {
@@ -61,7 +62,7 @@ func (s *Server) RouterForUIMode(uiMode string) http.Handler {
 	r.Use(s.authMgr.Middleware)
 
 	r.Get("/api/v1/healthz", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "service": "autofit", "version": "v0.1.0"})
+		writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "service": "autofit", "version": version.Version})
 	})
 
 	r.Get("/api/v1/auth/status", s.authMgr.HandleStatus)
